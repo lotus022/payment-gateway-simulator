@@ -1,0 +1,105 @@
+package com.paygateway.payment.service;
+
+import com.paygateway.common.PaymentStatus;
+import com.paygateway.common.dto.PaymentRequest;
+import com.paygateway.common.dto.PaymentResponse;
+import com.paygateway.payment.entity.Payment;
+import com.paygateway.payment.exception.PaymentNotFoundException;
+import com.paygateway.payment.repository.PaymentRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+@Service
+@Slf4j
+@RequiredArgsConstructor
+@Transactional
+public class PaymentService {
+    private final PaymentRepository paymentRepository;
+
+    // ── VALID STATE TRANSITIONS ───────────────────────────────────────────
+    // A payment can ONLY move in these directions.
+    // Anything else throws InvalidStateTransitionException.
+    //
+    // Think of it as a graph:
+    //   INITIATED        → AUTHORISED, AUTHORISATION_FAILED, EXPIRED
+    //   AUTHORISED       → CAPTURED, CAPTURE_FAILED, EXPIRED
+    //   CAPTURED         → SETTLEMENT_PENDING
+    //   SETTLEMENT_PENDING → SETTLED, SETTLEMENT_FAILED
+    //   SETTLED          → REFUND_REQUESTED
+    //   REFUND_REQUESTED → REFUND_PROCESSING
+    //   REFUND_PROCESSING → REFUNDED, REFUND_REQUESTED (retry)
+    //
+    // Everything else = INVALID
+
+    private static final Map<PaymentStatus, Set<PaymentStatus>> VALID_TRANSITIONS = Map.of(
+            PaymentStatus.INITIATED, Set.of(PaymentStatus.AUTHORISED, PaymentStatus.AUTHORISATION_FAILED, PaymentStatus.EXPIRED),
+            PaymentStatus.AUTHORISED, Set.of(PaymentStatus.CAPTURED, PaymentStatus.CAPTURE_FAILED, PaymentStatus.EXPIRED),
+            PaymentStatus.CAPTURED, Set.of(PaymentStatus.SETTLEMENT_PENDING),
+            PaymentStatus.SETTLEMENT_PENDING, Set.of(PaymentStatus.SETTLED, PaymentStatus.SETTLEMENT_FAILED),
+            PaymentStatus.SETTLED, Set.of(PaymentStatus.REFUND_REQUESTED),
+            PaymentStatus.REFUND_REQUESTED, Set.of(PaymentStatus.REFUND_PROCESSING),
+            PaymentStatus.REFUND_PROCESSING, Set.of(PaymentStatus.REFUNDED, PaymentStatus.REFUND_REQUESTED)
+    );
+
+    public PaymentResponse initiatePayment(String idempotencyKey, PaymentRequest paymentRequest) {
+        log.info("Initiating payment: merchantId={}, amount ={} {} idempotencyKey= {}", paymentRequest.merchantId(), paymentRequest.amount(), paymentRequest.currency(), idempotencyKey);
+        var existing = paymentRepository.findByIdempotencyKey(idempotencyKey);
+        if (existing.isPresent()) {
+            log.info("Idempotency hit: returning existing payment {}", existing.get().getPaymentId());
+            return toRespnse(existing.get());
+        }
+        var payment = Payment.builder()
+                .paymentId(UUID.randomUUID().toString())
+                .idempotencyKey(idempotencyKey)
+                .merchantId(paymentRequest.merchantId())
+                .amount(paymentRequest.amount())
+                .currency(paymentRequest.currency())
+                .cardLastFour(paymentRequest.cardLastFour())
+                .description(paymentRequest.description())
+                .status(PaymentStatus.INITIATED)
+                .retryCount(0)
+                .build();
+        var saved = paymentRepository.save(payment);
+        log.info("Payement created:paymentId={}, status={}, ", saved.getPaymentId(), saved.getStatus());
+        return toRespnse(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public PaymentResponse getPayementById(String paymentId) {
+        log.debug("Fetching payment : payementId={}", paymentId);
+        return paymentRepository.findByPaymentId(paymentId)
+                .map(this::toRespnse)
+                .orElseThrow(() -> new PaymentNotFoundException(paymentId));
+    }
+
+    private PaymentResponse toRespnse(Payment payment) {
+        return new PaymentResponse(payment.getPaymentId(), payment.getStatus(),
+                payment.getAmount(), payment.getCurrency(), payment.getMerchantId(),
+                payment.getCreatedAt(), buildMessage(payment));
+    }
+
+    private String buildMessage(Payment payment) {
+        return switch (payment.getStatus()) {
+            case INITIATED -> "Payment initiated successfully. Awaiting authorisation.";
+            case AUTHORISED -> "Payment authorised. Ready to capture.";
+            case CAPTURED -> "Payment captured. Queued for settlement.";
+            case SETTLEMENT_PENDING -> "Payment is pending settlement.";
+            case SETTLED -> "Payment settled to merchant account.";
+            case REFUND_REQUESTED -> "Refund requested. Processing will begin shortly.";
+            case REFUND_PROCESSING -> "Refund is being processed.";
+            case REFUNDED -> "Refund completed successfully.";
+            case AUTHORISATION_FAILED -> "Authorisation failed: " +
+                    (payment.getFailureReason()!=null ? payment.getFailureReason():"Bank declined");
+            case CAPTURE_FAILED -> "Capture failed. Please retry.";
+            case SETTLEMENT_FAILED -> "Settlement failed. Will be retried automatically.";
+            case EXPIRED -> "Payment expired. Please initiate a new payment.";
+        };
+    }
+
+}
