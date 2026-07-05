@@ -1,0 +1,18 @@
+package com.paygateway.common;
+
+public enum PaymentStatus {
+        INTITIATED,
+    AUTHORIZED,
+    CAPTURED,
+    SETTELEMENT_PENDING,
+    SETTLED,
+
+    REFUND_REQUESTED,
+    REFUND_PROCESSING,
+    REFUNDED,
+
+    AUTHORIZATION_FAILED,
+    CAPTUERED_FAILED,
+    SETTLEMENT_FAILED,
+    EXPIRED
+}
