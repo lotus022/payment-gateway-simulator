@@ -8,10 +8,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 
 @RestController
@@ -21,9 +20,40 @@ import org.springframework.web.bind.annotation.RestController;
 public class PaymentController {
     private final PaymentService paymentService;
 
+    @PostMapping
     public ResponseEntity<PaymentResponse> initiatePayment(@RequestHeader("X-idempotency-key") String idempotencyKey, @Valid @RequestBody PaymentRequest paymentRequest) {
         log.info("POST /payments: merchantId={},idempotencyKey={}", paymentRequest.merchantId(), idempotencyKey);
         PaymentResponse paymentResponse = paymentService.initiatePayment(idempotencyKey, paymentRequest);
         return ResponseEntity.status(HttpStatus.CREATED).body(paymentResponse);
+    }
+
+    @GetMapping("/{paymentId}")
+    public ResponseEntity<PaymentResponse> getPayment(@PathVariable String paymentId){
+        return ResponseEntity.ok(paymentService.getPaymentById(paymentId));
+    }
+
+    @GetMapping
+    public ResponseEntity<List<PaymentResponse>> getAllPayments(){
+        return ResponseEntity.ok(paymentService.getAllPayment());
+    }
+
+    @GetMapping("/merchant/{merchantId}")
+    public ResponseEntity<List<PaymentResponse>> getPayementsByMerchant(@PathVariable String merchantId){
+        return ResponseEntity.ok(paymentService.getPaymentsByMerchant(merchantId));
+    }
+
+    @PostMapping("/{paymentId}/authorise")
+    public ResponseEntity<PaymentResponse> authorisePayment(@PathVariable String paymentId){
+        return ResponseEntity.ok(paymentService.authorisePayment(paymentId));
+    }
+
+    @PostMapping("{paymentId}/capture")
+    public ResponseEntity<PaymentResponse> capturePayment(@PathVariable String paymentId){
+        return ResponseEntity.ok(paymentService.capturePayment(paymentId));
+    }
+
+    @PostMapping("/{paymentId}/refund")
+    public ResponseEntity<PaymentResponse> requestRefund(@PathVariable String paymentId){
+        return ResponseEntity.ok(paymentService.requestRefund(paymentId));
     }
 }

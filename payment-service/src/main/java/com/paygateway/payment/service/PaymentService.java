@@ -4,13 +4,16 @@ import com.paygateway.common.PaymentStatus;
 import com.paygateway.common.dto.PaymentRequest;
 import com.paygateway.common.dto.PaymentResponse;
 import com.paygateway.payment.entity.Payment;
+import com.paygateway.payment.exception.InvalidStateTransitionException;
 import com.paygateway.payment.exception.PaymentNotFoundException;
 import com.paygateway.payment.repository.PaymentRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -58,6 +61,7 @@ public class PaymentService {
                 .paymentId(UUID.randomUUID().toString())
                 .idempotencyKey(idempotencyKey)
                 .merchantId(paymentRequest.merchantId())
+                .bankCode(paymentRequest.bankCode())
                 .amount(paymentRequest.amount())
                 .currency(paymentRequest.currency())
                 .cardLastFour(paymentRequest.cardLastFour())
@@ -102,4 +106,67 @@ public class PaymentService {
         };
     }
 
+    @Transactional(readOnly = true)
+    public @Nullable List<PaymentResponse> getAllPayment() {
+        return paymentRepository.findAll()
+                .stream()
+                .map(this::toRespnse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public @Nullable List<PaymentResponse> getPaymentsByMerchant(String merchId) {
+        return paymentRepository.findByMerchantIdOrderByCreatedAtDesc(merchId)
+                .stream()
+                .map(this::toRespnse)
+                .toList();
+    }
+
+    public @Nullable PaymentResponse authorisePayment(String paymentId) {
+        log.info("Authorizing Payment={}",paymentId);
+        var payment=findPaymentOrThrow(paymentId);
+        validateTransition(payment.getStatus(), PaymentStatus.AUTHORISED);
+        payment.setStatus(PaymentStatus.AUTHORISED);
+        var saved = paymentRepository.save(payment);
+        log.info("Payment authorized: paymentId={}",paymentId);
+        return  toRespnse(saved);
+    }
+
+    private void validateTransition(PaymentStatus from, PaymentStatus to) {
+        var allowed = VALID_TRANSITIONS.getOrDefault(from, java.util.Set.of());
+        if(!allowed.contains(to)){
+            throw new InvalidStateTransitionException(from, to);
+        }
+    }
+
+    private Payment findPaymentOrThrow(String paymentId) {
+        return paymentRepository.findByPaymentId(paymentId)
+                .orElseThrow(()->new PaymentNotFoundException(paymentId));
+    }
+
+    public @Nullable PaymentResponse requestRefund(String paymentId) {
+        log.info("Requesting refun: payementId={}",paymentId);
+        var payement=findPaymentOrThrow(paymentId);
+        validateTransition(payement.getStatus(), PaymentStatus.REFUND_REQUESTED);
+        payement.setStatus(PaymentStatus.REFUND_REQUESTED);
+        var saved= paymentRepository.save(payement);
+        log.info("Refund Requested:paymentId={}", paymentId);
+        return toRespnse(saved);
+    }
+
+    public @Nullable PaymentResponse getPaymentById(String paymentId) {
+        return paymentRepository.findByPaymentId(paymentId)
+                .map(this::toRespnse)
+                .orElseThrow(()->new PaymentNotFoundException(paymentId));
+    }
+
+    public @Nullable PaymentResponse capturePayment(String paymentId) {
+        log.info("Capturing Payment: paymentId ={}", paymentId);
+        var payment= findPaymentOrThrow(paymentId);
+        validateTransition(payment.getStatus(), PaymentStatus.CAPTURED);
+        payment.setStatus(PaymentStatus.CAPTURED);
+        var saved= paymentRepository.save(payment);
+        log.info("Payment Captured: payementId={}", paymentId);
+        return  toRespnse(saved);
+    }
 }
