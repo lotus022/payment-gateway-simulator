@@ -2,6 +2,7 @@ package com.paygateway.payment.controller;
 
 import com.paygateway.common.dto.PaymentRequest;
 import com.paygateway.common.dto.PaymentResponse;
+import com.paygateway.payment.service.IdempotencyService;
 import com.paygateway.payment.service.PaymentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -11,6 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 
 @RestController
@@ -19,6 +21,7 @@ import java.util.List;
 @Slf4j
 public class PaymentController {
     private final PaymentService paymentService;
+    private final IdempotencyService idempotencyService;
 
     @PostMapping
     public ResponseEntity<PaymentResponse> initiatePayment(@RequestHeader("X-idempotency-key") String idempotencyKey, @Valid @RequestBody PaymentRequest paymentRequest) {
@@ -56,4 +59,11 @@ public class PaymentController {
     public ResponseEntity<PaymentResponse> requestRefund(@PathVariable String paymentId){
         return ResponseEntity.ok(paymentService.requestRefund(paymentId));
     }
+
+    @GetMapping("/idempotnecy/{key}/status")
+    public ResponseEntity<Map<String,Object>> idemSatus(@PathVariable String idmepotentKey){
+          return ResponseEntity.ok(Map.of("Exist",idempotencyService.exists(idmepotentKey), "ttlSecond",
+                  idempotencyService.getRemainingTtlSeconds(idmepotentKey)));
+    }
+
 }

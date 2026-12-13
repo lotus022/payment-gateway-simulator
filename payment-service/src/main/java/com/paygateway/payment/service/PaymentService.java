@@ -24,6 +24,7 @@ import java.util.UUID;
 @Transactional
 public class PaymentService {
     private final PaymentRepository paymentRepository;
+    private final IdempotencyService idempotencyService;
 
     // ── VALID STATE TRANSITIONS ───────────────────────────────────────────
     // A payment can ONLY move in these directions.
@@ -52,10 +53,16 @@ public class PaymentService {
 
     public PaymentResponse initiatePayment(String idempotencyKey, PaymentRequest paymentRequest) {
         log.info("Initiating payment: merchantId={}, amount ={} {} idempotencyKey= {}", paymentRequest.merchantId(), paymentRequest.amount(), paymentRequest.currency(), idempotencyKey);
+        var cache=idempotencyService.check(idempotencyKey);
+        if(cache.isPresent()){
+            return cache.get();
+        }
         var existing = paymentRepository.findByIdempotencyKey(idempotencyKey);
         if (existing.isPresent()) {
             log.info("Idempotency hit: returning existing payment {}", existing.get().getPaymentId());
-            return toRespnse(existing.get());
+            PaymentResponse r=toRespnse(existing.get());
+            idempotencyService.store(idempotencyKey,r);
+            return r;
         }
         var payment = Payment.builder()
                 .paymentId(UUID.randomUUID().toString())
@@ -70,8 +77,10 @@ public class PaymentService {
                 .retryCount(0)
                 .build();
         var saved = paymentRepository.save(payment);
+        PaymentResponse response=toRespnse(saved);
+        idempotencyService.store(idempotencyKey,response);
         log.info("Payement created:paymentId={}, status={}, ", saved.getPaymentId(), saved.getStatus());
-        return toRespnse(saved);
+        return response;
     }
 
     @Transactional(readOnly = true)
